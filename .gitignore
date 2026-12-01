@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+data/uploads/
+data/samples/
+data/qdrant/
+data/progress.db
+data/cache/
+.ipynb_checkpoints/
