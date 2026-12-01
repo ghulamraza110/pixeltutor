@@ -16,9 +16,15 @@ CPU_EMBED_MODEL = "vidore/colSmol-256M"
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ROOT / ".env", env_file_encoding="utf-8", extra="ignore")
 
+    llm_backend: str = "glm"  # glm | groq | ollama  (tried first)
+    llm_fallback: str = "groq"  # used when the primary fails or has no key; empty = no fallback
+
+    glm_api_key: str = ""
+    glm_model: str = "glm-4.6v-flash"
+    glm_base_url: str = "https://api.z.ai/api/paas/v4"
+
     groq_api_key: str = ""
     groq_model: str = "qwen/qwen3.8-27b"
-    llm_backend: str = "groq"  # groq | ollama
     ollama_model: str = "qwen2.5vl:7b"
     llm_max_images: int = 3
 

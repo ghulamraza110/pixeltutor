@@ -6,8 +6,8 @@ Later phases add AI explanations, quizzes and weak-topic tracking.
 
 Everything is free: open-source models running locally, plus the free tier of Groq (no credit card).
 
-> **Status: Phase 1 of 7 is done.** Indexing and retrieval work from the command line.
-> The AI tutor, quizzes, progress tracking and web UI are still being built (see [Roadmap](#roadmap)).
+> **Status: Phase 2 of 7 is done.** Indexing, retrieval and the AI Tutor (answers with page citations)
+> work from the command line. Quizzes, progress tracking and the web UI are still being built (see [Roadmap](#roadmap)).
 
 ---
 
@@ -23,7 +23,9 @@ photos / PDFs ──► loader ──► page images (data/uploads)
                                 ▼
                     Qdrant, local file DB (data/qdrant), MaxSim search
                                 │
-question ──► embed question ────┘──► top-k matching pages
+question ──► embed question ────┘──► top-k matching pages ──► Tutor (Groq vision LLM)
+                                                              explains using ONLY those pages,
+                                                              cites "(see Page 5 of notes.pdf)"
 ```
 
 - **No OCR.** The model reads the page image directly, so handwriting, diagrams and formulas all count.
@@ -55,12 +57,21 @@ copy .env.example .env
 ```
 
 Then open `.env` and fill in your values (see [Configuration](#configuration)).
-Retrieval in Phase 1 doesn't need the Groq key yet.
+Indexing and retrieval need no key. The Tutor needs at least one of the two free keys below.
+pixeltutor uses **GLM first and Groq as the fallback**. If GLM fails (error, rate limit, or no key), Groq answers automatically.
 
-### Getting a free Groq API key (needed from Phase 2)
+### Getting a free GLM API key (primary)
+1. Go to <https://z.ai> and sign up.
+2. Open **API Keys**, create a key, and copy it.
+3. Paste it into `.env` as `GLM_API_KEY=...`. The default model `glm-4.6v-flash` is free.
+
+### Getting a free Groq API key (fallback)
 1. Go to <https://console.groq.com> and sign up. No credit card is needed.
 2. Open **API Keys**, click **Create API Key**, and copy it.
-3. Paste it into `.env` as `GROQ_API_KEY=...`. Never commit `.env`; it is already in `.gitignore`.
+3. Paste it into `.env` as `GROQ_API_KEY=...`.
+
+Never commit `.env`; it is already in `.gitignore`.
+Check both backends with `python scripts\check_llm.py`.
 
 ---
 
@@ -82,6 +93,12 @@ python scripts\index_folder.py data\samples --subject Physics --chapter "2 Kinem
 # 4. Ask a question; prints the best-matching pages with scores
 python scripts\query.py "what is displacement"
 python scripts\query.py "what is acceleration" --top-k 5 --subject Physics
+
+# 5. Get a step-by-step answer from the Tutor (needs GROQ_API_KEY)
+python scripts\check_llm.py
+python scripts\query.py "difference between distance and displacement" --answer
+python scripts\query.py "what is photosynthesis" --answer     # not in the notes -> says so
+python scripts\query.py "explain velocity" --answer --weak "displacement,vectors"   # weak-topic boost
 ```
 
 ### Indexing your own notes
@@ -93,13 +110,25 @@ python scripts\index_folder.py data\mynotes --subject Biology --chapter "Cells"
 
 Running the same command again is safe. Pages that are already indexed are skipped.
 
-Example output of `query.py`:
+Example output of `query.py ... --answer`:
 ```
-Top 3 page(s) for: 'what is displacement'
-  1. score=  8.855  Page 3 of physics_ch2.pdf   id=12d2e16a3cf22bad  ...\data\uploads\12d2e16a3cf22bad.jpg
-  2. score=  8.759  Page 5 of physics_ch2.pdf   id=80141d1b4b7dc996  ...
-  3. score=  8.234  Page 8 of physics_ch2.pdf   id=215b744217f39abe  ...
+Top 3 page(s) for: 'what is the difference between distance and displacement'
+  1. score= 14.340  Page 5 of physics_ch2.pdf      id=80141d1b4b7dc996
+  2. score= 13.613  Page 6 of physics_ch2.pdf      id=277667ac26aaa15f
+  3. score= 13.435  Page 8 of physics_ch2.pdf      id=215b744217f39abe
+
+--- Tutor ---
+1. Displacement is a vector quantity.
+   * It is defined by both direction and magnitude. (see Page 6 of physics_ch2.pdf)
+   ...
+found in notes: True   cited page ids: ['277667ac26aaa15f', '80141d1b4b7dc996']
 ```
+
+### How the Tutor stays grounded
+- Only the top `LLM_MAX_IMAGES` pages are sent to the model, and it is told to answer **only** from them.
+- If the answer isn't on those pages, it replies "I couldn't find the answer to this in your uploaded pages."
+- The model cites pages as `[P1]`, `[P2]`. These are rewritten to "(see Page N of file)" while streaming and returned as `cited_page_ids`.
+- The answer streams token by token.
 
 ---
 
@@ -109,11 +138,15 @@ All settings live in `.env` and are read by [config.py](config.py).
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `GROQ_API_KEY` | – | Free key from console.groq.com (needed from Phase 2) |
+| `LLM_BACKEND` | `glm` | Tried first: `glm`, `groq` or `ollama` |
+| `LLM_FALLBACK` | `groq` | Used if the primary errors or has no key. Empty = no fallback. |
+| `GLM_API_KEY` | – | Free key from z.ai |
+| `GLM_MODEL` | `glm-4.6v-flash` | Z.ai vision model (free tier) |
+| `GLM_BASE_URL` | `https://api.z.ai/api/paas/v4` | Z.ai OpenAI-compatible endpoint |
+| `GROQ_API_KEY` | – | Free key from console.groq.com |
 | `GROQ_MODEL` | `qwen/qwen3.8-27b` | Groq vision model. `llama-4-scout` was shut down on 2026-07-17. |
-| `LLM_BACKEND` | `groq` | `groq` or `ollama` (local, optional) |
-| `OLLAMA_MODEL` | `qwen2.5vl:7b` | Used only when `LLM_BACKEND=ollama` |
-| `LLM_MAX_IMAGES` | `3` | Images per LLM request (the Groq model's limit is 3) |
+| `OLLAMA_MODEL` | `qwen2.5vl:7b` | Used only when a backend is set to `ollama` |
+| `LLM_MAX_IMAGES` | `3` | Images per LLM request (the Groq model's limit is 3; with a fallback, the stricter limit applies) |
 | `EMBED_MODEL` | *(auto)* | Empty means `vidore/colqwen2-v1.0` on GPU, `vidore/colSmol-256M` on CPU |
 | `EMBED_BATCH_SIZE` | `4` | Pages embedded per batch |
 | `EMBED_LONGEST_EDGE` | `-1` | Page resolution for ColSmol: `-1` = auto (1024 px on CPU), `0` = model default (2048 px) |
@@ -127,8 +160,20 @@ All settings live in `.env` and are read by [config.py](config.py).
 | Embedding one page, 2048 px (model default) | ~21 s |
 | Embedding a query | ~0.2 s |
 | Qdrant search | < 0.1 s |
+| Groq answer with 3 page images | ~2–5 s (plus any rate-limit wait) |
 
 Timings are logged on every run (`... took 0.22s`) so you can measure your own machine.
+
+### Free-tier limits
+
+**GLM (`glm-4.6v-flash`):** free. Z.ai's free tier is reported to allow about 1 request per second, but Z.ai has changed its free limits several times, so check <https://docs.z.ai>.
+
+**Groq (fallback):**
+For `qwen/qwen3.8-27b` the free tier allows **8,000 tokens/minute** and 1,000 requests/day.
+Each page image costs about 1,800 tokens, so a 3-page question uses about 6,000 tokens: roughly **one question per minute**.
+If you go faster, Groq returns HTTP 429 and pixeltutor waits automatically (exponential backoff that honors Groq's `retry-after`), so you'll just see a short pause.
+To get more questions per minute, set `LLM_MAX_IMAGES=2` (fewer pages per answer).
+To avoid limits entirely, run a local model: install [Ollama](https://ollama.com), run `ollama pull qwen2.5vl:7b`, and set `LLM_BACKEND=ollama` (slow on CPU).
 
 > **Note:** an index built with one model can only be searched with that same model.
 > If you index on Colab with ColQwen2, set `EMBED_MODEL=vidore/colqwen2-v1.0` locally too.
@@ -145,11 +190,20 @@ pixeltutor/
   scripts/
     download_samples.py     fetch one OpenStax chapter for testing
     index_folder.py         index a folder of images/PDFs
-    query.py                test retrieval from the CLI
+    query.py                test retrieval (+ --answer for the Tutor) from the CLI
+    check_llm.py            test each LLM backend (GLM, Groq) separately
   src/
     ingest/loader.py        PDF/photo -> normalized page images + metadata
     ingest/indexer.py       Qdrant collection, batched upsert, skip duplicates, search
     embeddings/colpali.py   model loading, embed_images(), embed_query()
+    llm/base.py             VisionLLM interface: generate() / stream()
+    llm/groq_llm.py         Groq backend (base64 JPEG, JSON mode, 429 backoff)
+    llm/glm_llm.py          Z.ai GLM backend (primary; prompt-based JSON, thinking off)
+    llm/ollama_llm.py       optional local Ollama backend
+    llm/fallback.py         primary -> fallback switching (GLM -> Groq)
+    llm/retry.py            shared exponential backoff
+    agents/retriever.py     query + filters + weak-topic boost -> pages (dedupe, max 5)
+    agents/tutor.py         grounded step-by-step answers with page citations
     utils/images.py         resize, base64, hashing
     utils/timing.py         timing logs
     services.py             shared factories for the embedder and index
@@ -162,7 +216,7 @@ pixeltutor/
 ## Roadmap
 
 - [x] **Phase 1:** config, loader, embeddings, indexer, `index_folder.py`, `query.py`
-- [ ] **Phase 2:** VisionLLM interface (Groq + optional Ollama), Retriever and Tutor agents, `query.py --answer`
+- [x] **Phase 2:** VisionLLM interface (Groq + optional Ollama), Retriever and Tutor agents, `query.py --answer`
 - [ ] **Phase 3:** Quiz agent (MCQ and flashcards) with Pydantic-validated JSON
 - [ ] **Phase 4:** SQLite progress tracking, mastery per topic, SM-2 spaced repetition
 - [ ] **Phase 5:** LangGraph workflow (router → explain / quiz / revise / progress)
@@ -176,6 +230,8 @@ pixeltutor/
 - **`Activate.ps1 cannot be loaded`:** run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
 - **`Collection ... is empty`:** run `index_folder.py` first, and make sure `EMBED_MODEL` is the same model you indexed with.
 - **Indexing is slow:** keep `EMBED_LONGEST_EDGE=-1` on CPU, or bulk-index on Colab (Phase 7).
+- **`GROQ_MODEL ... is not available`:** Groq retires models. Run `python scripts\check_llm.py` to see the models on your key, and pick a current vision model from <https://console.groq.com/docs/vision>.
+- **`Groq RateLimitError, retrying in 26s`:** normal on the free tier (see [limits](#free-tier-limits)). Just wait.
 - **Qdrant "already accessed by another instance":** embedded Qdrant allows only one process at a time. Close other scripts or the app that are using `data/qdrant`.
 
 ## Credits

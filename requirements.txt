@@ -8,6 +8,7 @@ accelerate==1.16.0
 qdrant-client==1.20.0
 numpy==2.5.4
 groq==1.7.0
+openai==3.61.0
 ollama==0.6.3
 langgraph==1.2.24
 sqlmodel==0.0.50
