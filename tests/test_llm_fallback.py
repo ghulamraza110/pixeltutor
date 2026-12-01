@@ -49,6 +49,39 @@ def test_primary_skipped_during_cooldown():
     assert llm.generate("q") == "from glm"
 
 
+class Busy(Exception):
+    status_code = 429
+
+
+class Flaky(Fake):
+    """Fails with a 429 the first `fails` times, then works."""
+
+    def __init__(self, name, fails):
+        super().__init__(name)
+        self.fails = fails
+
+    def generate(self, *a, **k):
+        if self.fails > 0:
+            self.fails -= 1
+            raise Busy("rate limited")
+        return f"from {self.name}"
+
+
+def test_both_busy_waits_then_retries():
+    slept = []
+    llm = FallbackLLM(Flaky("groq", fails=1), Flaky("glm", fails=5), sleep=slept.append)
+    assert llm.generate("q") == "from groq"
+    assert len(slept) == 1  # one pause between rounds
+
+
+def test_non_transient_errors_do_not_wait():
+    slept = []
+    llm = FallbackLLM(Fake("groq", fail=True), Fake("glm", fail=True), sleep=slept.append)
+    with pytest.raises(RuntimeError):
+        llm.generate("q")
+    assert slept == []
+
+
 def test_image_cap_is_the_stricter_one():
     p, s = Fake("glm", max_images=5), Fake("groq", max_images=3)
     llm = FallbackLLM(p, s)

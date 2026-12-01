@@ -6,8 +6,8 @@ Later phases add AI explanations, quizzes and weak-topic tracking.
 
 Everything is free: open-source models running locally, plus the free tier of Groq (no credit card).
 
-> **Status: Phase 2 of 7 is done.** Indexing, retrieval and the AI Tutor (answers with page citations)
-> work from the command line. Quizzes, progress tracking and the web UI are still being built (see [Roadmap](#roadmap)).
+> **Status: Phase 3 of 7 is done.** Indexing, retrieval, the AI Tutor (answers with page citations) and the
+> Quiz agent (MCQs and flashcards) work from the command line. Progress tracking and the web UI are still being built (see [Roadmap](#roadmap)).
 
 ---
 
@@ -94,11 +94,18 @@ python scripts\index_folder.py data\samples --subject Physics --chapter "2 Kinem
 python scripts\query.py "what is displacement"
 python scripts\query.py "what is acceleration" --top-k 5 --subject Physics
 
-# 5. Get a step-by-step answer from the Tutor (needs GROQ_API_KEY)
+# 5. Get a step-by-step answer from the Tutor (needs a GLM or Groq key)
 python scripts\check_llm.py
 python scripts\query.py "difference between distance and displacement" --answer
 python scripts\query.py "what is photosynthesis" --answer     # not in the notes -> says so
 python scripts\query.py "explain velocity" --answer --weak "displacement,vectors"   # weak-topic boost
+
+# 6. Take a quiz in the terminal
+python scripts\quiz.py --topic "acceleration"                     # 5 MCQs, answer with A-D
+python scripts\quiz.py --chapter "2 Kinematics" --n 3
+python scripts\quiz.py --topic "scalars and vectors" --type flashcard
+python scripts\quiz.py --topic "velocity" --show                  # print questions + answers
+python scripts\quiz.py --topic "velocity" --fresh                 # ignore cache, make a new quiz
 ```
 
 ### Indexing your own notes
@@ -124,6 +131,17 @@ Top 3 page(s) for: 'what is the difference between distance and displacement'
 found in notes: True   cited page ids: ['277667ac26aaa15f', '80141d1b4b7dc996']
 ```
 
+### How quizzes are made
+- The Retriever finds the pages for your topic or chapter, and the model writes questions **only** from those page images.
+- Output is JSON, validated with Pydantic:
+  - MCQ: `{question, options[4], correct_index, explanation, topic, source_page_id}`
+  - Flashcard: `{front, back, topic, source_page_id}`
+- The model refers to pages as `P1`, `P2`, and the code maps these to real page IDs (models are bad at copying hashes).
+- Invalid items (3 options, duplicate options, bad page reference, broken JSON) trigger **one** repair retry. The retry sends only the broken JSON and the errors, not the images, so it costs very few tokens.
+- MCQ options are shuffled in code, because models tend to put the correct answer first.
+- Quizzes are **cached** in `data/cache/quizzes/`. Same pages + same type + same count means no new LLM call. Use `--fresh` to force a new quiz.
+- Up to 5 questions are made in one call. Larger quizzes are split into batches that don't repeat earlier questions.
+
 ### How the Tutor stays grounded
 - Only the top `LLM_MAX_IMAGES` pages are sent to the model, and it is told to answer **only** from them.
 - If the answer isn't on those pages, it replies "I couldn't find the answer to this in your uploaded pages."
@@ -145,6 +163,7 @@ All settings live in `.env` and are read by [config.py](config.py).
 | `GLM_BASE_URL` | `https://api.z.ai/api/paas/v4` | Z.ai OpenAI-compatible endpoint |
 | `GROQ_API_KEY` | – | Free key from console.groq.com |
 | `GROQ_MODEL` | `qwen/qwen3.8-27b` | Groq vision model. `llama-4-scout` was shut down on 2026-07-17. |
+| `GROQ_MAX_OUTPUT_TOKENS` | `1000` | Cap on reply length (Groq free tier rejects requests above 1000) |
 | `OLLAMA_MODEL` | `qwen2.5vl:7b` | Used only when a backend is set to `ollama` |
 | `LLM_MAX_IMAGES` | `3` | Images per LLM request (the Groq model's limit is 3; with a fallback, the stricter limit applies) |
 | `EMBED_MODEL` | *(auto)* | Empty means `vidore/colqwen2-v1.0` on GPU, `vidore/colSmol-256M` on CPU |
@@ -168,10 +187,12 @@ Timings are logged on every run (`... took 0.22s`) so you can measure your own m
 
 **GLM (`glm-4.6v-flash`):** free. Z.ai's free tier is reported to allow about 1 request per second, but Z.ai has changed its free limits several times, so check <https://docs.z.ai>.
 
-**Groq (fallback):**
-For `qwen/qwen3.8-27b` the free tier allows **8,000 tokens/minute** and 1,000 requests/day.
+**Groq:**
+For `qwen/qwen3.8-27b` the free tier allows **8,000 tokens/minute**, **1,000 output tokens/minute** and 1,000 requests/day.
+A request asking for more than 1,000 output tokens is rejected outright, so pixeltutor caps Groq replies at `GROQ_MAX_OUTPUT_TOKENS=1000`.
 Each page image costs about 1,800 tokens, so a 3-page question uses about 6,000 tokens: roughly **one question per minute**.
 If you go faster, Groq returns HTTP 429 and pixeltutor waits automatically (exponential backoff that honors Groq's `retry-after`), so you'll just see a short pause.
+With a fallback configured, the other backend is tried first. If both are busy, pixeltutor waits and retries up to 3 rounds instead of failing.
 To get more questions per minute, set `LLM_MAX_IMAGES=2` (fewer pages per answer).
 To avoid limits entirely, run a local model: install [Ollama](https://ollama.com), run `ollama pull qwen2.5vl:7b`, and set `LLM_BACKEND=ollama` (slow on CPU).
 
@@ -192,6 +213,7 @@ pixeltutor/
     index_folder.py         index a folder of images/PDFs
     query.py                test retrieval (+ --answer for the Tutor) from the CLI
     check_llm.py            test each LLM backend (GLM, Groq) separately
+    quiz.py                 generate + take a quiz in the terminal
   src/
     ingest/loader.py        PDF/photo -> normalized page images + metadata
     ingest/indexer.py       Qdrant collection, batched upsert, skip duplicates, search
@@ -204,6 +226,8 @@ pixeltutor/
     llm/retry.py            shared exponential backoff
     agents/retriever.py     query + filters + weak-topic boost -> pages (dedupe, max 5)
     agents/tutor.py         grounded step-by-step answers with page citations
+    agents/quiz.py          MCQ/flashcard generation, Pydantic validation, repair retry
+    utils/quiz_cache.py     JSON-file cache of generated quizzes
     utils/images.py         resize, base64, hashing
     utils/timing.py         timing logs
     services.py             shared factories for the embedder and index
@@ -217,7 +241,7 @@ pixeltutor/
 
 - [x] **Phase 1:** config, loader, embeddings, indexer, `index_folder.py`, `query.py`
 - [x] **Phase 2:** VisionLLM interface (Groq + optional Ollama), Retriever and Tutor agents, `query.py --answer`
-- [ ] **Phase 3:** Quiz agent (MCQ and flashcards) with Pydantic-validated JSON
+- [x] **Phase 3:** Quiz agent (MCQ and flashcards) with Pydantic-validated JSON
 - [ ] **Phase 4:** SQLite progress tracking, mastery per topic, SM-2 spaced repetition
 - [ ] **Phase 5:** LangGraph workflow (router → explain / quiz / revise / progress)
 - [ ] **Phase 6:** Streamlit app with Upload, Ask, Quiz, Flashcards and Dashboard tabs

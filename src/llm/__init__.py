@@ -18,7 +18,10 @@ def _build(backend: str, s: Settings, retries: int) -> VisionLLM:
     if backend == "groq":
         from src.llm.groq_llm import GroqVisionLLM
 
-        return GroqVisionLLM(s.groq_api_key, s.groq_model, s.llm_max_images, s.image_max_side, retries=retries)
+        return GroqVisionLLM(
+            s.groq_api_key, s.groq_model, s.llm_max_images, s.image_max_side,
+            retries=retries, max_output_tokens=s.groq_max_output_tokens,
+        )
     if backend == "ollama":
         from src.llm.ollama_llm import OllamaVisionLLM
 
@@ -41,7 +44,8 @@ def get_llm(settings: Settings | None = None) -> VisionLLM:
     if not fallback:
         return primary
     try:
-        secondary = _build(fallback, s, retries=5)
+        # Short retries here too: FallbackLLM itself cycles primary/secondary with proper waits.
+        secondary = _build(fallback, s, retries=2)
     except ValueError as e:
         log.warning("Fallback %s unavailable (%s). Using %s only.", fallback, e, s.llm_backend)
         return primary

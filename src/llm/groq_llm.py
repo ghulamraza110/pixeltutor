@@ -22,13 +22,22 @@ _RETRYABLE = (groq.RateLimitError, groq.APIConnectionError, groq.APITimeoutError
 class GroqVisionLLM(VisionLLM):
     name = "groq"
 
-    def __init__(self, api_key: str, model: str, max_images: int = 3, image_max_side: int = 1024, retries: int = 5):
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        max_images: int = 3,
+        image_max_side: int = 1024,
+        retries: int = 5,
+        max_output_tokens: int = 1000,
+    ):
         if not api_key:
             raise ValueError("GROQ_API_KEY is missing. Get a free key at https://console.groq.com/keys and put it in .env")
         super().__init__(max_images, image_max_side)
         # SDK retries are off: we handle backoff ourselves so it is logged and honors Retry-After.
         self.client = groq.Groq(api_key=api_key, max_retries=0)
         self.model = model
+        self.max_output_tokens = max_output_tokens
         self._backoff = partial(_with_backoff, retryable=_RETRYABLE, label="Groq", retries=retries)
 
     def _messages(self, prompt: str, images: list[Image.Image] | None, system: str | None) -> list[dict]:
@@ -45,7 +54,7 @@ class GroqVisionLLM(VisionLLM):
         kwargs = dict(
             model=self.model,
             messages=self._messages(prompt, images, system),
-            max_completion_tokens=max_tokens,
+            max_completion_tokens=min(max_tokens, self.max_output_tokens),
             temperature=temperature,
         )
         if json_mode:
@@ -60,7 +69,11 @@ class GroqVisionLLM(VisionLLM):
         # Retry only covers opening the stream; a mid-stream failure surfaces to the caller.
         chunks = self._backoff(
             lambda: self.client.chat.completions.create(
-                model=self.model, messages=msgs, max_completion_tokens=max_tokens, temperature=temperature, stream=True
+                model=self.model,
+                messages=msgs,
+                max_completion_tokens=min(max_tokens, self.max_output_tokens),
+                temperature=temperature,
+                stream=True,
             )
         )
         first = True

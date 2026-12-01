@@ -25,6 +25,8 @@ class Settings(BaseSettings):
 
     groq_api_key: str = ""
     groq_model: str = "qwen/qwen3.8-27b"
+    # Free tier: 1000 output tokens/minute; a request asking for more is rejected outright.
+    groq_max_output_tokens: int = 1000
     ollama_model: str = "qwen2.5vl:7b"
     llm_max_images: int = 3
 
