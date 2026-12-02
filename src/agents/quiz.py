@@ -75,24 +75,35 @@ Never ask about anything that is not on the pages. Output JSON only."""
 # Length limits keep a batch of 5 under Groq's free 1000-output-tokens-per-minute cap.
 SCHEMAS = {
     "mcq": """{"items": [{"question": str (max 30 words), "options": [str, str, str, str] (each max 12 words),
-  "correct_index": 0-3, "explanation": str (ONE sentence, max 25 words), "topic": str (2-4 words, e.g. "average velocity"),
+  "correct_index": 0-3, "explanation": str (ONE sentence, max 25 words), "topic": str,
   "source_page": "P1" | "P2" | ...}]}
 Rules: exactly 4 distinct options, one correct; wrong options must be plausible; test understanding, not trivia.""",
     "flashcard": """{"items": [{"front": str (a term or short question, max 15 words),
-  "back": str (concise answer/definition, max 30 words), "topic": str (2-4 words), "source_page": "P1" | "P2" | ...}]}""",
+  "back": str (concise answer/definition, max 30 words), "topic": str, "source_page": "P1" | "P2" | ...}]}""",
 }
+# Topics drive mastery tracking, so they must be broad and reused across quizzes.
+TOPIC_RULE = """"topic" = the BROAD concept the item tests, 1-3 words, usually the section heading on the page
+(e.g. "acceleration", "displacement", "vectors and scalars"). Several items may share a topic.
+Do NOT describe the specific question in the topic (bad: "sign of acceleration in horse example")."""
 BATCH = 5  # items per LLM call
 TOKENS_PER_ITEM = {"mcq": 170, "flashcard": 90}
 
 
 def build_prompt(
-    pages: list[RetrievedPage], n: int, kind: QuizKind, focus: str | None, avoid: list[str] | None = None
+    pages: list[RetrievedPage],
+    n: int,
+    kind: QuizKind,
+    focus: str | None,
+    avoid: list[str] | None = None,
+    known_topics: list[str] | None = None,
 ) -> str:
     lines = ["The page images are, in order:"]
     lines += [f"P{i} = {rp.page.label()}" for i, rp in enumerate(pages, 1)]
     noun = "multiple-choice questions" if kind == "mcq" else "flashcards"
     lines += ["", f"Write exactly {n} {noun}" + (f" focused on: {focus}" if focus else "") + ".",
-              "Spread them across the pages and topics. Return JSON with this shape:", SCHEMAS[kind]]
+              "Spread them across the pages. Return JSON with this shape:", SCHEMAS[kind], TOPIC_RULE]
+    if known_topics:
+        lines.append("Reuse one of these existing topic names when it fits: " + ", ".join(known_topics[:30]))
     if avoid:
         lines += ["", "Do NOT repeat these, already asked:"] + [f"- {a}" for a in avoid]
     return "\n".join(lines)
@@ -164,7 +175,9 @@ class QuizAgent:
         kind: QuizKind = "mcq",
         focus: str | None = None,
         use_cache: bool = True,
+        known_topics: list[str] | None = None,
     ) -> Quiz:
+        """known_topics: topic names already in the progress DB, so the model reuses them."""
         visible = pages[: self.llm.max_images]
         if not visible:
             raise ValueError("No pages to make a quiz from. Index some notes first.")
@@ -179,7 +192,9 @@ class QuizAgent:
         items: list = []
         while len(items) < n:
             want = min(BATCH, n - len(items))
-            batch = self._one_batch(visible, images, page_ids, want, kind, focus, [_item_text(i) for i in items])
+            batch = self._one_batch(
+                visible, images, page_ids, want, kind, focus, [_item_text(i) for i in items], known_topics
+            )
             if not batch:
                 break  # model can't produce more valid items; return what we have
             items += batch
@@ -191,10 +206,10 @@ class QuizAgent:
             self.cache.put(key, kind, items)
         return Quiz(kind=kind, items=items)
 
-    def _one_batch(self, visible, images, page_ids, n, kind, focus, avoid) -> list:
+    def _one_batch(self, visible, images, page_ids, n, kind, focus, avoid, known_topics=None) -> list:
         max_tokens = 150 + TOKENS_PER_ITEM[kind] * n
         raw = self.llm.generate(
-            build_prompt(visible, n, kind, focus, avoid), images,
+            build_prompt(visible, n, kind, focus, avoid, known_topics), images,
             json_mode=True, system=SYSTEM, max_tokens=max_tokens, temperature=0.4,
         )
         items, errors = parse_items(raw, kind, page_ids)

@@ -14,3 +14,11 @@ def make_embedder(settings: Settings | None = None) -> ColPaliEmbedder:
 def make_index(settings: Settings | None = None) -> PageIndex:
     s = settings or get_settings()
     return PageIndex.open(s.qdrant_dir, s.collection_name())
+
+
+def make_progress(settings: Settings | None = None):
+    from src.agents.progress import ProgressAgent
+    from src.db.models import make_engine
+
+    s = settings or get_settings()
+    return ProgressAgent(make_engine(s.db_path))

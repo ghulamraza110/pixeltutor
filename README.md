@@ -6,8 +6,9 @@ Later phases add AI explanations, quizzes and weak-topic tracking.
 
 Everything is free: open-source models running locally, plus the free tier of Groq (no credit card).
 
-> **Status: Phase 3 of 7 is done.** Indexing, retrieval, the AI Tutor (answers with page citations) and the
-> Quiz agent (MCQs and flashcards) work from the command line. Progress tracking and the web UI are still being built (see [Roadmap](#roadmap)).
+> **Status: Phase 4 of 7 is done.** Indexing, retrieval, the AI Tutor (answers with page citations), the
+> Quiz agent (MCQs and flashcards) and progress tracking (mastery per topic, weak topics, SM-2 reviews)
+> work from the command line. The LangGraph workflow and the web UI are still being built (see [Roadmap](#roadmap)).
 
 ---
 
@@ -100,12 +101,18 @@ python scripts\query.py "difference between distance and displacement" --answer
 python scripts\query.py "what is photosynthesis" --answer     # not in the notes -> says so
 python scripts\query.py "explain velocity" --answer --weak "displacement,vectors"   # weak-topic boost
 
-# 6. Take a quiz in the terminal
+# 6. Take a quiz in the terminal (answers are saved to data\progress.db)
 python scripts\quiz.py --topic "acceleration"                     # 5 MCQs, answer with A-D
 python scripts\quiz.py --chapter "2 Kinematics" --n 3
 python scripts\quiz.py --topic "scalars and vectors" --type flashcard
 python scripts\quiz.py --topic "velocity" --show                  # print questions + answers
 python scripts\quiz.py --topic "velocity" --fresh                 # ignore cache, make a new quiz
+
+# 7. Track progress
+python scripts\progress.py                    # mastery per topic, weak topics, reviews due
+python scripts\quiz.py --weak                 # new quiz on your weakest topics
+python scripts\quiz.py --revise               # re-ask questions due today (no LLM call)
+python scripts\quiz.py --topic "vectors" --user ali   # separate progress per user
 ```
 
 ### Indexing your own notes
@@ -141,6 +148,15 @@ found in notes: True   cited page ids: ['277667ac26aaa15f', '80141d1b4b7dc996']
 - MCQ options are shuffled in code, because models tend to put the correct answer first.
 - Quizzes are **cached** in `data/cache/quizzes/`. Same pages + same type + same count means no new LLM call. Use `--fresh` to force a new quiz.
 - Up to 5 questions are made in one call. Larger quizzes are split into batches that don't repeat earlier questions.
+
+### How progress is tracked
+- Every answer is saved in SQLite (`data/progress.db`) as an **Attempt**: user, question, topic, correct or not, and time.
+- **Mastery (0–1) per topic** is the share of correct answers, with recent answers counting more (weight halves every 7 days).
+  It starts at 0.5, so one lucky or unlucky answer can't swing it to 0 or 1: one right answer ≈ 0.67, one wrong ≈ 0.33.
+- **Weak topics** are practiced topics with mastery below 0.6, weakest first. They feed back into the Retriever (`--weak` boost) and the Quiz agent (`quiz.py --weak`).
+- **SM-2 spaced repetition:** every question gets a review card. Right answers push the next review out (1 day, 6 days, then longer). A wrong answer brings it back tomorrow.
+  Cards store the full question, so `--revise` re-asks them **without any LLM call**.
+- Quiz topics are kept **broad** (e.g. "acceleration"), and known topics are passed back to the model so the same names are reused. This makes mastery add up across quizzes.
 
 ### How the Tutor stays grounded
 - Only the top `LLM_MAX_IMAGES` pages are sent to the model, and it is told to answer **only** from them.
@@ -213,7 +229,8 @@ pixeltutor/
     index_folder.py         index a folder of images/PDFs
     query.py                test retrieval (+ --answer for the Tutor) from the CLI
     check_llm.py            test each LLM backend (GLM, Groq) separately
-    quiz.py                 generate + take a quiz in the terminal
+    quiz.py                 generate + take a quiz in the terminal (--weak, --revise)
+    progress.py             show mastery per topic, weak topics, reviews due
   src/
     ingest/loader.py        PDF/photo -> normalized page images + metadata
     ingest/indexer.py       Qdrant collection, batched upsert, skip duplicates, search
@@ -228,11 +245,14 @@ pixeltutor/
     agents/tutor.py         grounded step-by-step answers with page citations
     agents/quiz.py          MCQ/flashcard generation, Pydantic validation, repair retry
     utils/quiz_cache.py     JSON-file cache of generated quizzes
+    agents/progress.py      record_attempt(), get_weak_topics(), get_due_reviews(), report()
+    db/models.py            SQLite tables: Attempt, ReviewCard
+    utils/spaced_repetition.py  SM-2 + recency-weighted mastery
     utils/images.py         resize, base64, hashing
     utils/timing.py         timing logs
     services.py             shared factories for the embedder and index
   tests/                    pytest tests
-  data/                     uploads, samples, qdrant DB (gitignored)
+  data/                     uploads, samples, qdrant DB, progress.db, quiz cache (gitignored)
 ```
 
 ---
@@ -242,7 +262,7 @@ pixeltutor/
 - [x] **Phase 1:** config, loader, embeddings, indexer, `index_folder.py`, `query.py`
 - [x] **Phase 2:** VisionLLM interface (Groq + optional Ollama), Retriever and Tutor agents, `query.py --answer`
 - [x] **Phase 3:** Quiz agent (MCQ and flashcards) with Pydantic-validated JSON
-- [ ] **Phase 4:** SQLite progress tracking, mastery per topic, SM-2 spaced repetition
+- [x] **Phase 4:** SQLite progress tracking, mastery per topic, SM-2 spaced repetition
 - [ ] **Phase 5:** LangGraph workflow (router → explain / quiz / revise / progress)
 - [ ] **Phase 6:** Streamlit app with Upload, Ask, Quiz, Flashcards and Dashboard tabs
 - [ ] **Phase 7:** Colab GPU indexing notebook, `eval_retrieval.py` (Recall@1/@3), final docs
