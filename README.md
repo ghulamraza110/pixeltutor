@@ -1,14 +1,15 @@
 # pixeltutor
 
 A study assistant for handwritten notes, whiteboard photos and textbook pages.
-Pages are indexed **as images** (visual "pixel" RAG, no OCR). You ask a question and the right pages come back.
-Later phases add AI explanations, quizzes and weak-topic tracking.
+Pages are indexed **as images** (visual "pixel" RAG, no OCR). You ask a question and the right pages come back,
+with a step-by-step explanation that cites them. It also makes quizzes and flashcards from your pages, tracks
+your weak topics and schedules reviews (SM-2). Works for any subject; every user has their own notes library.
 
-Everything is free: open-source models running locally, plus the free tier of Groq (no credit card).
+Everything is free: open-source models running locally, plus the free tiers of Groq and Z.ai (no credit card).
 
-> **Status: Phase 6 of 7 is done.** The web app runs: `streamlit run app.py`. All four agents (Retriever, Tutor,
-> Quiz, Progress) are connected by a LangGraph workflow. Still to come: the Colab GPU notebook and the
-> retrieval evaluation script (see [Roadmap](#roadmap)).
+> **Status: all 7 phases are done.** Run the web app with `streamlit run app.py`. Bulk-index big folders on a
+> free Colab GPU with [notebooks/colab_index.ipynb](notebooks/colab_index.ipynb), and measure retrieval with
+> `scripts\eval_retrieval.py`.
 
 ---
 
@@ -58,18 +59,19 @@ copy .env.example .env
 ```
 
 Then open `.env` and fill in your values (see [Configuration](#configuration)).
-Indexing and retrieval need no key. The Tutor needs at least one of the two free keys below.
-pixeltutor uses **GLM first and Groq as the fallback**. If GLM fails (error, rate limit, or no key), Groq answers automatically.
+Indexing and retrieval need no key. The Tutor and quizzes need at least one of the two free keys below.
+pixeltutor uses **Groq first and GLM as the fallback**. If Groq fails (error, rate limit, or no key), GLM answers automatically. One key is enough; with both you hit fewer rate-limit pauses.
 
-### Getting a free GLM API key (primary)
+### Getting a free Groq API key (primary)
+1. Go to <https://console.groq.com> and sign up (Google or GitHub login works). No credit card is needed.
+2. In the left menu open **API Keys**, click **Create API Key**, give it any name, and copy it. It is shown only once.
+3. Paste it into `.env` as `GROQ_API_KEY=...` (no quotes, no spaces).
+4. Check it: `python scripts\check_llm.py`. If it says the model is not available, pick a current vision model from <https://console.groq.com/docs/vision> and set `GROQ_MODEL`.
+
+### Getting a free GLM API key (fallback, optional)
 1. Go to <https://z.ai> and sign up.
 2. Open **API Keys**, create a key, and copy it.
-3. Paste it into `.env` as `GLM_API_KEY=...`. The default model `glm-4.6v-flash` is free.
-
-### Getting a free Groq API key (fallback)
-1. Go to <https://console.groq.com> and sign up. No credit card is needed.
-2. Open **API Keys**, click **Create API Key**, and copy it.
-3. Paste it into `.env` as `GROQ_API_KEY=...`.
+3. Paste it into `.env` as `GLM_API_KEY=...`. The default model `glm-4.6v-flash` is free. It is often busy ("overloaded"), which is why it's the fallback.
 
 Never commit `.env`; it is already in `.gitignore`.
 Check both backends with `python scripts\check_llm.py`.
@@ -96,7 +98,7 @@ pixeltutor works for any subject (biology, math, languages, handwritten notes, d
 | 📊 **Dashboard** | Your pages, questions answered, accuracy, reviews due today, and a **mastery-per-topic** bar chart with the 60% weak line, a table view, and the list of due reviews. |
 
 > **Upgrading from an earlier version?** Pages indexed before per-user libraries have no owner and won't show up. Stop the app, then run `python scripts\migrate_owner.py --user student` once (use your own name). `python scripts\migrate_owner.py --list` shows who owns which file, and `--move physics_ch2.pdf --from student --to demo` moves a file to another user.
-
+>
 > The app and the CLI scripts can't run at the same time: embedded Qdrant lets only one process open `data/qdrant`. Stop `streamlit` before running `index_folder.py` or `query.py`, or index through the Upload tab.
 
 **Free-tier note:** a Groq rate-limit pause shows as a spinner. The app waits Groq's `retry-after` (sometimes up to a minute) instead of failing. Quizzes are cached, so reopening the same chapter costs nothing.
@@ -156,6 +158,68 @@ python scripts\index_folder.py data\mynotes --user ali --subject Biology --chapt
 ```
 
 Running the same command again is safe. Pages already in that user's library are skipped. `--user` defaults to `student`, the app's default name.
+
+---
+
+## Bulk indexing on a free Colab GPU
+
+On a laptop CPU each page takes ~6.5 s to embed (a 300-page book ≈ 35 min). On Colab's free T4 GPU it is
+well under a second per page. The notebook builds the index there and you merge it into your laptop.
+
+1. **Pack the code** (no data, no `.env`, so your keys stay on your laptop):
+   ```powershell
+   python scripts\pack_code.py          # -> pixeltutor_code.zip
+   ```
+2. Open <https://colab.research.google.com> → **File → Upload notebook** → pick `notebooks\colab_index.ipynb`.
+3. **Runtime → Change runtime type → T4 GPU**.
+4. Run the cells top to bottom. They:
+   - upload `pixeltutor_code.zip` (or clone your GitHub repo)
+   - install the pinned packages (keeping Colab's CUDA PyTorch)
+   - ask for your name (`USER`, the same name you use in the app) and your notes (upload, or a Google Drive folder)
+   - index them, run a quick search, and download `pixeltutor_index.zip`
+5. Back on the laptop, **stop the app**, then merge:
+   ```powershell
+   python scripts\import_index.py "$HOME\Downloads\pixeltutor_index.zip"
+   streamlit run app.py
+   ```
+   The import only **adds** pages (nothing local is overwritten; importing twice is harmless) and copies the
+   page images into `data\uploads`.
+
+The notebook uses **ColSmol** by default, the same model the laptop uses, so the index works as-is.
+ColQwen2 (`vidore/colqwen2-v1.0`) retrieves better but then the laptop must use it too
+(`EMBED_MODEL=vidore/colqwen2-v1.0` in `.env`; slower, ~8 GB RAM). `import_index.py` tells you if this is needed.
+
+`export_index.py` and `import_index.py` also work laptop-to-laptop, e.g. as a backup.
+
+---
+
+## Measuring retrieval (Recall@1 / Recall@3)
+
+`data\eval\questions.csv` holds questions plus the page that answers each:
+
+```csv
+question,expected_page_id
+What are the SI units of acceleration?,physics_ch2.pdf:12
+Why is the average velocity zero for a round trip?,physics_ch2.pdf:10|physics_ch2.pdf:11
+```
+
+`expected_page_id` is a page id, or `file:page number`; separate several acceptable pages with `|`.
+
+```powershell
+python scripts\eval_retrieval.py --user demo                 # the 14 sample questions (physics sample)
+python scripts\eval_retrieval.py --user ali --csv data\eval\my_questions.csv -v
+python scripts\eval_retrieval.py --user ali --list-pages     # page ids, to write your own CSV
+```
+
+Result on the physics sample (15 pages, ColSmol-256M at 1024 px, CPU):
+
+```
+Recall@1: 86%   Recall@3: 93%   (14 questions, 0.16s per query)
+```
+
+The one miss asks which directions are "usually positive" (page 7), and the jet example on page 6 that
+also talks about choosing a positive direction ranked first. Write a CSV for your own notes to see how well
+retrieval works on your handwriting.
 
 Example output of `query.py ... --answer`:
 ```
@@ -224,8 +288,8 @@ All settings live in `.env` and are read by [config.py](config.py).
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `LLM_BACKEND` | `glm` | Tried first: `glm`, `groq` or `ollama` |
-| `LLM_FALLBACK` | `groq` | Used if the primary errors or has no key. Empty = no fallback. |
+| `LLM_BACKEND` | `groq` | Tried first: `groq`, `glm` or `ollama` |
+| `LLM_FALLBACK` | `glm` | Used if the primary errors or has no key. Empty = no fallback. |
 | `GLM_API_KEY` | – | Free key from z.ai |
 | `GLM_MODEL` | `glm-4.6v-flash` | Z.ai vision model (free tier) |
 | `GLM_BASE_URL` | `https://api.z.ai/api/paas/v4` | Z.ai OpenAI-compatible endpoint |
@@ -265,7 +329,8 @@ To get more questions per minute, set `LLM_MAX_IMAGES=2` (fewer pages per answer
 To avoid limits entirely, run a local model: install [Ollama](https://ollama.com), run `ollama pull qwen2.5vl:7b`, and set `LLM_BACKEND=ollama` (slow on CPU).
 
 > **Note:** an index built with one model can only be searched with that same model.
-> If you index on Colab with ColQwen2, set `EMBED_MODEL=vidore/colqwen2-v1.0` locally too.
+> The Colab notebook uses ColSmol for that reason. If you index with ColQwen2 instead, set
+> `EMBED_MODEL=vidore/colqwen2-v1.0` locally too.
 
 ---
 
@@ -286,15 +351,23 @@ pixeltutor/
     progress.py             show mastery per topic, weak topics, reviews due
     chat.py                 chat in the terminal through the LangGraph workflow
     migrate_owner.py        give old (owner-less) pages to a user; move a file between users
+    pack_code.py            zip the code for the Colab notebook
+    export_index.py         zip the index + page images
+    import_index.py         merge an exported index into data\ (adds, never overwrites)
+    eval_retrieval.py       Recall@1 / Recall@3 on data\eval\questions.csv
+  notebooks/
+    colab_index.ipynb       bulk indexing on a free Colab T4 GPU
   src/
     ingest/loader.py        PDF/photo -> normalized page images + metadata (incl. owner)
     ingest/indexer.py       Qdrant collection, per-user libraries, skip duplicates, search, delete a file
+    ingest/transfer.py      export/import an index as a zip (rewrites image paths)
+    utils/eval_metrics.py   hit matching, first-hit rank, Recall@k
     embeddings/colpali.py   model loading, embed_images(), embed_query()
     llm/base.py             VisionLLM interface: generate() / stream()
     llm/groq_llm.py         Groq backend (base64 JPEG, JSON mode, 429 backoff)
-    llm/glm_llm.py          Z.ai GLM backend (primary; prompt-based JSON, thinking off)
+    llm/glm_llm.py          Z.ai GLM backend (fallback; prompt-based JSON, thinking off)
     llm/ollama_llm.py       optional local Ollama backend
-    llm/fallback.py         primary -> fallback switching (GLM -> Groq)
+    llm/fallback.py         primary -> fallback switching (Groq -> GLM)
     llm/retry.py            shared exponential backoff
     agents/retriever.py     query + filters + weak-topic boost -> pages (dedupe, max 5)
     agents/tutor.py         grounded step-by-step answers with page citations
@@ -312,6 +385,7 @@ pixeltutor/
     utils/timing.py         timing logs
     services.py             shared factories for the embedder and index
   tests/                    pytest tests
+  data/eval/questions.csv   sample retrieval questions (committed)
   data/                     uploads, samples, qdrant DB, progress.db, quiz cache (gitignored)
 ```
 
@@ -325,7 +399,8 @@ pixeltutor/
 - [x] **Phase 4:** SQLite progress tracking, mastery per topic, SM-2 spaced repetition
 - [x] **Phase 5:** LangGraph workflow (router → explain / quiz / revise / progress)
 - [x] **Phase 6:** Streamlit app with Upload, Ask, Quiz, Flashcards and Dashboard tabs
-- [ ] **Phase 7:** Colab GPU indexing notebook, `eval_retrieval.py` (Recall@1/@3), final docs
+- [x] **Phase 7:** Colab GPU indexing notebook, index export/import, `eval_retrieval.py` (Recall@1/@3), final docs
+- [x] **Extra:** per-user libraries, "Search in" one file, delete a file from your library
 
 ---
 
@@ -334,7 +409,8 @@ pixeltutor/
 - **`Activate.ps1 cannot be loaded`:** run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
 - **`'<name>' has no pages yet`:** index with the same `--user` you query with, and make sure `EMBED_MODEL` is the model you indexed with. Pages from before per-user libraries: `python scripts\migrate_owner.py --user <name>`.
 - **My answers use the wrong notes:** pick your file under **Search in** in the sidebar (or `--file` on the CLI).
-- **Indexing is slow:** keep `EMBED_LONGEST_EDGE=-1` on CPU, or bulk-index on Colab (Phase 7).
+- **Indexing is slow:** keep `EMBED_LONGEST_EDGE=-1` on CPU, or [bulk-index on Colab](#bulk-indexing-on-a-free-colab-gpu).
+- **Imported pages don't show up:** use the same name in the sidebar as `USER` in the notebook, and check the `EMBED_MODEL` note printed by `import_index.py`.
 - **`GROQ_MODEL ... is not available`:** Groq retires models. Run `python scripts\check_llm.py` to see the models on your key, and pick a current vision model from <https://console.groq.com/docs/vision>.
 - **`Groq RateLimitError, retrying in 26s`:** normal on the free tier (see [limits](#free-tier-limits)). Just wait.
 - **Qdrant "already accessed by another instance":** embedded Qdrant allows only one process at a time. Stop `streamlit` (Ctrl+C) before running CLI scripts, or the other way round.

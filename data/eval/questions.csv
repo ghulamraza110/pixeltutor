@@ -1,0 +1,15 @@
+question,expected_page_id
+What is the difference between distance and distance traveled?,physics_ch2.pdf:5
+Why is the passenger's displacement negative when he walks to the back of the plane?,physics_ch2.pdf:4|physics_ch2.pdf:5
+How do we describe the position of an object relative to a frame of reference?,physics_ch2.pdf:3
+"Is speed a scalar or a vector, if it stays the same while turning a corner?",physics_ch2.pdf:7
+Which directions are usually chosen as positive and negative in a coordinate system?,physics_ch2.pdf:7
+How do you find the elapsed time of a motion?,physics_ch2.pdf:8
+What is instantaneous velocity?,physics_ch2.pdf:9
+Why is the average velocity zero for a round trip?,physics_ch2.pdf:10|physics_ch2.pdf:11
+What is the average speed of a commuter train going from Baltimore to Washington and back?,physics_ch2.pdf:11
+What are the SI units of acceleration?,physics_ch2.pdf:12
+A racehorse goes from rest to 15 m/s in 1.8 s. What is its average acceleration?,physics_ch2.pdf:13|physics_ch2.pdf:14
+How is a jet's motion described with a scalar versus a vector quantity?,physics_ch2.pdf:6
+What does a graph of instantaneous acceleration versus time show?,physics_ch2.pdf:15
+What will I learn about motion equations for constant acceleration in this chapter?,physics_ch2.pdf:2

@@ -9,3 +9,5 @@ data/qdrant/
 data/progress.db
 data/cache/
 .ipynb_checkpoints/
+pixeltutor_code.zip
+pixeltutor_index.zip

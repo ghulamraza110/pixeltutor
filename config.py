@@ -16,8 +16,8 @@ CPU_EMBED_MODEL = "vidore/colSmol-256M"
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ROOT / ".env", env_file_encoding="utf-8", extra="ignore")
 
-    llm_backend: str = "glm"  # glm | groq | ollama  (tried first)
-    llm_fallback: str = "groq"  # used when the primary fails or has no key; empty = no fallback
+    llm_backend: str = "groq"  # glm | groq | ollama  (tried first)
+    llm_fallback: str = "glm"  # used when the primary fails or has no key; empty = no fallback
 
     glm_api_key: str = ""
     glm_model: str = "glm-4.6v-flash"
@@ -67,9 +67,13 @@ class Settings(BaseSettings):
         return 0 if torch.cuda.is_available() else 1024
 
     def collection_name(self) -> str:
-        """One collection per embedding model: different models' vectors are not comparable."""
-        slug = re.sub(r"[^a-z0-9]+", "_", self.resolved_embed_model().split("/")[-1].lower()).strip("_")
-        return f"pages__{slug}"
+        return collection_for(self.resolved_embed_model())
+
+
+def collection_for(model_name: str) -> str:
+    """One collection per embedding model: different models' vectors are not comparable."""
+    slug = re.sub(r"[^a-z0-9]+", "_", model_name.split("/")[-1].lower()).strip("_")
+    return f"pages__{slug}"
 
 
 @lru_cache
