@@ -22,6 +22,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("question")
     ap.add_argument("--top-k", type=int, default=None)
+    ap.add_argument("--user", default="student", help="search this user's library")
+    ap.add_argument("--file", help="only this uploaded file, e.g. notes.pdf")
     ap.add_argument("--subject")
     ap.add_argument("--chapter")
     ap.add_argument("--weak", help="comma-separated weak topics to boost")
@@ -33,12 +35,13 @@ def main() -> None:
 
     s = get_settings()
     index = make_index(s)
-    if index.count() == 0:
-        raise SystemExit(f"Collection '{index.collection}' is empty. Run scripts\\index_folder.py first.")
+    if index.count(owner=args.user) == 0:
+        raise SystemExit(f"'{args.user}' has no pages yet. Run scripts\\index_folder.py <folder> --user {args.user} first.")
 
     retriever = RetrieverAgent(make_embedder(s), index, top_k=args.top_k or s.top_k, max_pages=s.max_pages)
     weak = [w.strip() for w in args.weak.split(",")] if args.weak else None
-    pages = retriever.retrieve(args.question, args.subject, args.chapter, weak)
+    filters = {"owner": args.user, "source_file": args.file, "subject": args.subject, "chapter": args.chapter}
+    pages = retriever.retrieve(args.question, filters, weak)
 
     print(f"\nTop {len(pages)} page(s) for: {args.question!r}")
     for rank, rp in enumerate(pages, 1):

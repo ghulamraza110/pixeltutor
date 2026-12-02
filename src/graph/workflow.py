@@ -11,7 +11,7 @@ The tutor node streams tokens through LangGraph's custom stream: graph.stream(..
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from functools import cached_property, wraps
 from typing import Any
 
@@ -51,12 +51,24 @@ class Deps:
         return make_progress(self.settings)
 
     @cached_property
+    def index(self):
+        # One Qdrant client per process: embedded Qdrant locks its folder.
+        from src.services import make_index
+
+        return make_index(self.settings)
+
+    @cached_property
+    def embedder(self):
+        from src.services import make_embedder
+
+        return make_embedder(self.settings)
+
+    @cached_property
     def retriever(self):
         from src.agents.retriever import RetrieverAgent
-        from src.services import make_embedder, make_index
 
         s = self.settings
-        return RetrieverAgent(make_embedder(s), make_index(s), top_k=s.top_k, max_pages=s.max_pages)
+        return RetrieverAgent(self.embedder, self.index, top_k=s.top_k, max_pages=s.max_pages)
 
     @cached_property
     def tutor(self):
@@ -88,6 +100,10 @@ def _safe(fn: Callable[[TutorState], dict]) -> Callable[[TutorState], dict]:
 
 def build_graph(deps: Deps):
     def router(state: TutorState) -> dict:
+        if state.get("intent"):
+            # Set by a UI tab (e.g. Quiz tab -> intent=quiz, topic, n): skip classification.
+            return {"routed_by": "preset", "n": state.get("n") or 5,
+                    "quiz_kind": state.get("quiz_kind") or "mcq", "error": None}
         r = route(state["user_input"], deps.router_llm)
         log.info("routed %r -> %s (%s)", state["user_input"][:60], r.intent, r.routed_by)
         return {"intent": r.intent, "topic": r.topic, "n": r.n, "quiz_kind": r.quiz_kind, "routed_by": r.routed_by,
@@ -102,26 +118,32 @@ def build_graph(deps: Deps):
         return {"due_reviews": deps.progress.get_due_reviews(state["user_id"], limit=state.get("n") or 10)}
 
     def _quiz_focus(state: TutorState) -> str | None:
-        return state.get("topic") or (", ".join(state.get("weak_topics") or []) or None)
+        if state.get("topic") or not state.get("use_weak_topics", True):
+            return state.get("topic")
+        return ", ".join(state.get("weak_topics") or []) or None
 
     @_safe
     def retriever(state: TutorState) -> dict:
-        f = state.get("filters") or {}
+        # Always search only this user's own pages.
+        f = {**(state.get("filters") or {}), "owner": state["user_id"]}
         weak = state.get("weak_topics") or []
         if state["intent"] == "explain":
             query, boost = state["user_input"], weak
         else:
             focus = _quiz_focus(state)
             query = focus or (f"key concepts in {f['chapter']}" if f.get("chapter") else None)
+            if not query and f.get("source_file"):
+                query = "key concepts, definitions and formulas"
             if not query:
                 if state["intent"] == "revise":
                     return {"error": "Nothing is due for review and you have no weak topics yet. "
                                      "Take a quiz first, e.g. 'quiz me on vectors'."}
-                return {"error": "Nothing to quiz on yet: name a topic (e.g. 'quiz me on vectors') or pick a chapter."}
+                return {"error": "Nothing to quiz on yet: name a topic (e.g. 'quiz me on vectors') or pick a file."}
             boost = None  # the focus already is the topic / weak topics
-        pages = deps.retriever.retrieve(query, f.get("subject"), f.get("chapter"), boost)
+        pages = deps.retriever.retrieve(query, f, boost)
         if not pages:
-            return {"retrieved_pages": [], "error": "No pages found. Upload and index some notes first."}
+            return {"retrieved_pages": [], "error": "No pages found in your notes. Upload some in the Upload tab "
+                                                    "(or choose 'All my notes' in the sidebar)."}
         return {"retrieved_pages": pages}
 
     @_safe
@@ -137,6 +159,7 @@ def build_graph(deps: Deps):
         q = deps.quiz_agent.generate(
             state["retrieved_pages"], n=state.get("n") or 5, kind=state.get("quiz_kind") or "mcq",
             focus=_quiz_focus(state), known_topics=deps.progress.known_topics(state["user_id"]),
+            use_cache=not state.get("fresh"),
         )
         return {"quiz": q}
 
@@ -175,6 +198,10 @@ def build_graph(deps: Deps):
     return g.compile()
 
 
-def initial_state(user_id: str, text: str, subject: str | None = None, chapter: str | None = None) -> TutorState:
-    filters = {k: v for k, v in (("subject", subject), ("chapter", chapter)) if v}
-    return {"user_id": user_id, "user_input": text, "filters": filters}
+def initial_state(
+    user_id: str, text: str, filters: Mapping[str, str | None] | None = None, **preset: Any
+) -> TutorState:
+    """filters: subject/chapter/source_file inside the user's library.
+    preset: intent/topic/n/quiz_kind to bypass the router (used by the UI's Quiz/Flashcards tabs)."""
+    clean = {k: v for k, v in (filters or {}).items() if v and k != "owner"}
+    return {"user_id": user_id, "user_input": text, "filters": clean, **preset}

@@ -6,9 +6,9 @@ Later phases add AI explanations, quizzes and weak-topic tracking.
 
 Everything is free: open-source models running locally, plus the free tier of Groq (no credit card).
 
-> **Status: Phase 5 of 7 is done.** All four agents (Retriever, Tutor, Quiz, Progress) work and are connected
-> by a LangGraph workflow. You can chat with pixeltutor in the terminal (`scripts\chat.py`).
-> The web UI is still being built (see [Roadmap](#roadmap)).
+> **Status: Phase 6 of 7 is done.** The web app runs: `streamlit run app.py`. All four agents (Retriever, Tutor,
+> Quiz, Progress) are connected by a LangGraph workflow. Still to come: the Colab GPU notebook and the
+> retrieval evaluation script (see [Roadmap](#roadmap)).
 
 ---
 
@@ -76,7 +76,32 @@ Check both backends with `python scripts\check_llm.py`.
 
 ---
 
-## Quick start
+## Run the web app
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+streamlit run app.py
+```
+
+Your browser opens at <http://localhost:8501>. In the sidebar, type your name. **Every name has its own notes library** and its own progress: what Ali uploads is never searched for Sara. Under **Search in**, keep *All my notes* or pick one uploaded file to ask or quiz on just that file.
+
+pixeltutor works for any subject (biology, math, languages, handwritten notes, diagrams). It only answers from the pages *you* uploaded and says so when the answer isn't in them.
+
+| Tab | What you do |
+|---|---|
+| 📤 **Upload** | Drop photos (JPG/PNG) or PDFs, optionally add a subject and chapter, click **Index pages**. Pages already in your library are skipped. Below, **Your notes** lists your files; 🗑️ removes one (your quiz history stays). |
+| 💬 **Ask** | Chat. The answer streams in, followed by thumbnails of the pages used (📌 = cited). Click a thumbnail to enlarge it. Typing "quiz me on vectors" here prepares a quiz in the Quiz tab. |
+| 📝 **Quiz** | Pick **a file**, a topic, **my weak topics**, **due reviews** or a chapter, then the number of questions. Answer each MCQ and click **Check** for instant feedback, the explanation and the source page. Results go to the Progress agent. |
+| 🃏 **Flashcards** | Same choices. **Flip**, then **✅ Knew it** or **❌ Didn't**. Each answer updates the card's SM-2 schedule. |
+| 📊 **Dashboard** | Your pages, questions answered, accuracy, reviews due today, and a **mastery-per-topic** bar chart with the 60% weak line, a table view, and the list of due reviews. |
+
+> **Upgrading from an earlier version?** Pages indexed before per-user libraries have no owner and won't show up. Stop the app, then run `python scripts\migrate_owner.py --user student` once (use your own name). `python scripts\migrate_owner.py --list` shows who owns which file, and `--move physics_ch2.pdf --from student --to demo` moves a file to another user.
+
+> The app and the CLI scripts can't run at the same time: embedded Qdrant lets only one process open `data/qdrant`. Stop `streamlit` before running `index_folder.py` or `query.py`, or index through the Upload tab.
+
+**Free-tier note:** a Groq rate-limit pause shows as a spinner. The app waits Groq's `retry-after` (sometimes up to a minute) instead of failing. Quizzes are cached, so reopening the same chapter costs nothing.
+
+## Quick start (command line)
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
@@ -88,34 +113,33 @@ pytest -q
 python scripts\download_samples.py
 #    options: --chapter 3   --max-pages 20
 
-# 3. Index the sample pages (the first run downloads the model, ~500 MB)
-python scripts\index_folder.py data\samples --subject Physics --chapter "2 Kinematics"
+# 3. Index the sample pages into the 'demo' user's library (first run downloads the model, ~500 MB)
+python scripts\index_folder.py data\samples --user demo --subject Physics --chapter "2 Kinematics"
 
-# 4. Ask a question; prints the best-matching pages with scores
-python scripts\query.py "what is displacement"
-python scripts\query.py "what is acceleration" --top-k 5 --subject Physics
+# 4. Ask a question; prints the best-matching pages of that user with scores
+python scripts\query.py "what is displacement" --user demo
+python scripts\query.py "what is acceleration" --user demo --top-k 5 --file physics_ch2.pdf
 
 # 5. Get a step-by-step answer from the Tutor (needs a GLM or Groq key)
 python scripts\check_llm.py
-python scripts\query.py "difference between distance and displacement" --answer
-python scripts\query.py "what is photosynthesis" --answer     # not in the notes -> says so
-python scripts\query.py "explain velocity" --answer --weak "displacement,vectors"   # weak-topic boost
+python scripts\query.py "difference between distance and displacement" --user demo --answer
+python scripts\query.py "what is photosynthesis" --user demo --answer     # not in the notes -> says so
+python scripts\query.py "explain velocity" --user demo --answer --weak "displacement,vectors"   # weak-topic boost
 
 # 6. Take a quiz in the terminal (answers are saved to data\progress.db)
-python scripts\quiz.py --topic "acceleration"                     # 5 MCQs, answer with A-D
-python scripts\quiz.py --chapter "2 Kinematics" --n 3
-python scripts\quiz.py --topic "scalars and vectors" --type flashcard
-python scripts\quiz.py --topic "velocity" --show                  # print questions + answers
-python scripts\quiz.py --topic "velocity" --fresh                 # ignore cache, make a new quiz
+python scripts\quiz.py --user demo --topic "acceleration"         # 5 MCQs, answer with A-D
+python scripts\quiz.py --user demo --chapter "2 Kinematics" --n 3
+python scripts\quiz.py --user demo --topic "scalars and vectors" --type flashcard
+python scripts\quiz.py --user demo --topic "velocity" --show      # print questions + answers
+python scripts\quiz.py --user demo --topic "velocity" --fresh     # ignore cache, make a new quiz
 
 # 7. Track progress
-python scripts\progress.py                    # mastery per topic, weak topics, reviews due
-python scripts\quiz.py --weak                 # new quiz on your weakest topics
-python scripts\quiz.py --revise               # re-ask questions due today (no LLM call)
-python scripts\quiz.py --topic "vectors" --user ali   # separate progress per user
+python scripts\progress.py --user demo        # mastery per topic, weak topics, reviews due
+python scripts\quiz.py --user demo --weak     # new quiz on your weakest topics
+python scripts\quiz.py --user demo --revise   # re-ask questions due today (no LLM call)
 
 # 8. Chat: one box for everything (the router picks the right agents)
-python scripts\chat.py
+python scripts\chat.py --user demo                     # add --file notes.pdf to use one file only
 #   You: explain the difference between speed and velocity
 #   You: give me 3 mcqs about acceleration
 #   You: make flashcards on vectors
@@ -128,10 +152,10 @@ python scripts\chat.py -m "explain displacement"      # one message, then exit
 Put your photos (`.jpg`, `.png`, `.webp`, `.bmp`) or PDFs in a folder, then run:
 
 ```powershell
-python scripts\index_folder.py data\mynotes --subject Biology --chapter "Cells"
+python scripts\index_folder.py data\mynotes --user ali --subject Biology --chapter "Cells"
 ```
 
-Running the same command again is safe. Pages that are already indexed are skipped.
+Running the same command again is safe. Pages already in that user's library are skipped. `--user` defaults to `student`, the app's default name.
 
 Example output of `query.py ... --answer`:
 ```
@@ -249,6 +273,7 @@ To avoid limits entirely, run a local model: install [Ollama](https://ollama.com
 
 ```
 pixeltutor/
+  app.py                    Streamlit entry (streamlit run app.py)
   config.py                 settings from .env
   requirements.txt          pinned dependencies
   .env.example              template for .env
@@ -260,9 +285,10 @@ pixeltutor/
     quiz.py                 generate + take a quiz in the terminal (--weak, --revise)
     progress.py             show mastery per topic, weak topics, reviews due
     chat.py                 chat in the terminal through the LangGraph workflow
+    migrate_owner.py        give old (owner-less) pages to a user; move a file between users
   src/
-    ingest/loader.py        PDF/photo -> normalized page images + metadata
-    ingest/indexer.py       Qdrant collection, batched upsert, skip duplicates, search
+    ingest/loader.py        PDF/photo -> normalized page images + metadata (incl. owner)
+    ingest/indexer.py       Qdrant collection, per-user libraries, skip duplicates, search, delete a file
     embeddings/colpali.py   model loading, embed_images(), embed_query()
     llm/base.py             VisionLLM interface: generate() / stream()
     llm/groq_llm.py         Groq backend (base64 JPEG, JSON mode, 429 backoff)
@@ -280,6 +306,8 @@ pixeltutor/
     graph/state.py          LangGraph state (user_id, user_input, intent, filters, pages, answer, quiz, weak_topics…)
     graph/router.py         keyword rules + LLM fallback intent router
     graph/workflow.py       nodes, edges, lazy agent loading
+    ui/common.py            cached agents (st.cache_resource), sidebar, page thumbnails + enlarge dialog
+    ui/upload.py, ask.py, quiz_tab.py, flashcards.py, dashboard.py   one file per tab
     utils/images.py         resize, base64, hashing
     utils/timing.py         timing logs
     services.py             shared factories for the embedder and index
@@ -296,7 +324,7 @@ pixeltutor/
 - [x] **Phase 3:** Quiz agent (MCQ and flashcards) with Pydantic-validated JSON
 - [x] **Phase 4:** SQLite progress tracking, mastery per topic, SM-2 spaced repetition
 - [x] **Phase 5:** LangGraph workflow (router → explain / quiz / revise / progress)
-- [ ] **Phase 6:** Streamlit app with Upload, Ask, Quiz, Flashcards and Dashboard tabs
+- [x] **Phase 6:** Streamlit app with Upload, Ask, Quiz, Flashcards and Dashboard tabs
 - [ ] **Phase 7:** Colab GPU indexing notebook, `eval_retrieval.py` (Recall@1/@3), final docs
 
 ---
@@ -304,11 +332,13 @@ pixeltutor/
 ## Troubleshooting
 
 - **`Activate.ps1 cannot be loaded`:** run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
-- **`Collection ... is empty`:** run `index_folder.py` first, and make sure `EMBED_MODEL` is the same model you indexed with.
+- **`'<name>' has no pages yet`:** index with the same `--user` you query with, and make sure `EMBED_MODEL` is the model you indexed with. Pages from before per-user libraries: `python scripts\migrate_owner.py --user <name>`.
+- **My answers use the wrong notes:** pick your file under **Search in** in the sidebar (or `--file` on the CLI).
 - **Indexing is slow:** keep `EMBED_LONGEST_EDGE=-1` on CPU, or bulk-index on Colab (Phase 7).
 - **`GROQ_MODEL ... is not available`:** Groq retires models. Run `python scripts\check_llm.py` to see the models on your key, and pick a current vision model from <https://console.groq.com/docs/vision>.
 - **`Groq RateLimitError, retrying in 26s`:** normal on the free tier (see [limits](#free-tier-limits)). Just wait.
-- **Qdrant "already accessed by another instance":** embedded Qdrant allows only one process at a time. Close other scripts or the app that are using `data/qdrant`.
+- **Qdrant "already accessed by another instance":** embedded Qdrant allows only one process at a time. Stop `streamlit` (Ctrl+C) before running CLI scripts, or the other way round.
+- **First question in the app is slow:** the embedding model loads once per app start (~6 s, about a minute the very first time while it downloads).
 
 ## Credits
 

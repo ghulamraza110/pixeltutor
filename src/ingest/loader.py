@@ -28,11 +28,12 @@ class PageRecord(BaseModel):
     image_path: str
     source_file: str
     page_num: int  # 1-based
+    owner: str = ""  # the user whose library this page is in
     subject: str = ""
     chapter: str = ""
 
     def label(self) -> str:
-        """Human-readable citation, e.g. 'Page 3 of physics_notes.pdf'."""
+        """Human-readable citation, e.g. 'Page 3 of biology_notes.pdf'."""
         return f"Page {self.page_num} of {Path(self.source_file).name}"
 
     def open_image(self) -> Image.Image:
@@ -61,9 +62,9 @@ def load_images(data: bytes, filename: str) -> list[Image.Image]:
 
 
 def load_file(
-    data: bytes, filename: str, uploads_dir: Path, subject: str = "", chapter: str = ""
+    data: bytes, filename: str, uploads_dir: Path, subject: str = "", chapter: str = "", owner: str = ""
 ) -> list[PageRecord]:
-    """Split a file into pages, save each page as JPEG under uploads_dir, return records."""
+    """Split a file into pages, save each page as JPEG under uploads_dir, return records owned by `owner`."""
     uploads_dir.mkdir(parents=True, exist_ok=True)
     records = []
     for i, img in enumerate(load_images(data, filename), start=1):
@@ -78,6 +79,7 @@ def load_file(
                 image_path=str(path),
                 source_file=filename,
                 page_num=i,
+                owner=owner,
                 subject=subject,
                 chapter=chapter,
             )

@@ -7,8 +7,10 @@ Intent = Literal["explain", "quiz", "revise", "progress"]
 
 
 class Filters(TypedDict, total=False):
+    """Narrow the search inside the user's own library (the owner filter is always added by the graph)."""
     subject: str
     chapter: str
+    source_file: str
 
 
 class TutorState(TypedDict, total=False):
@@ -21,6 +23,8 @@ class TutorState(TypedDict, total=False):
     topic: str | None  # what to quiz on (quiz intent), extracted from the input
     n: int  # number of quiz items
     quiz_kind: Literal["mcq", "flashcard"]
+    fresh: bool  # skip the quiz cache
+    use_weak_topics: bool  # default True; False = quiz the chosen file as a whole, not the weak topics
     routed_by: Literal["rules", "llm", "default"]
     # set by agents
     weak_topics: list[str]

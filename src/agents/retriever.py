@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 
 from pydantic import BaseModel
 
@@ -41,20 +42,20 @@ class RetrieverAgent:
     def retrieve(
         self,
         query: str,
-        subject: str | None = None,
-        chapter: str | None = None,
+        filters: Mapping[str, str | None] | None = None,
         weak_topics: list[str] | None = None,
         top_k: int | None = None,
     ) -> list[RetrievedPage]:
+        """filters: owner / subject / chapter / source_file (see indexer.FILTER_KEYS)."""
         k = top_k or self.top_k
-        primary = self.index.search(self.embedder.embed_query(query), k, subject, chapter)
+        primary = self.index.search(self.embedder.embed_query(query), k, filters)
 
         boosted: list[tuple[PageRecord, float]] = []
         if weak_topics:
             # Second search with the weak topics appended, so pages on topics the student
             # struggles with surface alongside the direct answer.
             biased = f"{query} (related: {', '.join(weak_topics)})"
-            boosted = self.index.search(self.embedder.embed_query(biased), k, subject, chapter)
+            boosted = self.index.search(self.embedder.embed_query(biased), k, filters)
 
         pages = merge_hits(primary, boosted, self.max_pages if weak_topics else k)
         log.info("Retrieved %s", [(p.page.label(), round(p.score, 2)) for p in pages])

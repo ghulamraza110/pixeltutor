@@ -72,7 +72,7 @@ def main() -> None:
         llm = get_llm(s)
         retriever = RetrieverAgent(make_embedder(s), make_index(s), top_k=llm.max_images)
         query = focus or f"key concepts and definitions in {args.chapter}"
-        pages = retriever.retrieve(query, args.subject, args.chapter)
+        pages = retriever.retrieve(query, {"owner": args.user, "subject": args.subject, "chapter": args.chapter})
         labels = {rp.page.page_id: rp.page.label() for rp in pages}
         print("Using pages:", ", ".join(labels.values()))
 

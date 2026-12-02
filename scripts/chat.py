@@ -24,7 +24,8 @@ def handle(graph, deps: Deps, args, text: str) -> None:
     final: dict = {}
     streamed = False
     with timed("graph run"):
-        for mode, chunk in graph.stream(initial_state(args.user, text, args.subject, args.chapter),
+        filters = {"source_file": args.file, "subject": args.subject, "chapter": args.chapter}
+        for mode, chunk in graph.stream(initial_state(args.user, text, filters),
                                         stream_mode=["custom", "values"]):
             if mode == "custom":
                 if not streamed:
@@ -64,6 +65,7 @@ def handle(graph, deps: Deps, args, text: str) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--user", default="student")
+    ap.add_argument("--file", help="only use this uploaded file, e.g. notes.pdf")
     ap.add_argument("--subject")
     ap.add_argument("--chapter")
     ap.add_argument("-m", "--message", help="send one message and exit")
