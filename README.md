@@ -6,9 +6,9 @@ Later phases add AI explanations, quizzes and weak-topic tracking.
 
 Everything is free: open-source models running locally, plus the free tier of Groq (no credit card).
 
-> **Status: Phase 4 of 7 is done.** Indexing, retrieval, the AI Tutor (answers with page citations), the
-> Quiz agent (MCQs and flashcards) and progress tracking (mastery per topic, weak topics, SM-2 reviews)
-> work from the command line. The LangGraph workflow and the web UI are still being built (see [Roadmap](#roadmap)).
+> **Status: Phase 5 of 7 is done.** All four agents (Retriever, Tutor, Quiz, Progress) work and are connected
+> by a LangGraph workflow. You can chat with pixeltutor in the terminal (`scripts\chat.py`).
+> The web UI is still being built (see [Roadmap](#roadmap)).
 
 ---
 
@@ -113,6 +113,15 @@ python scripts\progress.py                    # mastery per topic, weak topics, 
 python scripts\quiz.py --weak                 # new quiz on your weakest topics
 python scripts\quiz.py --revise               # re-ask questions due today (no LLM call)
 python scripts\quiz.py --topic "vectors" --user ali   # separate progress per user
+
+# 8. Chat: one box for everything (the router picks the right agents)
+python scripts\chat.py
+#   You: explain the difference between speed and velocity
+#   You: give me 3 mcqs about acceleration
+#   You: make flashcards on vectors
+#   You: revise
+#   You: how am I doing?
+python scripts\chat.py -m "explain displacement"      # one message, then exit
 ```
 
 ### Indexing your own notes
@@ -148,6 +157,25 @@ found in notes: True   cited page ids: ['277667ac26aaa15f', '80141d1b4b7dc996']
 - MCQ options are shuffled in code, because models tend to put the correct answer first.
 - Quizzes are **cached** in `data/cache/quizzes/`. Same pages + same type + same count means no new LLM call. Use `--fresh` to force a new quiz.
 - Up to 5 questions are made in one call. Larger quizzes are split into batches that don't repeat earlier questions.
+
+### How the agents work together (LangGraph)
+
+```mermaid
+flowchart LR
+    U[message] --> R{router}
+    R -- explain --> W1[Progress: weak topics] --> RT1[Retriever] --> T[Tutor]
+    R -- quiz --> W2[Progress: weak topics] --> RT2[Retriever] --> Q[Quiz]
+    R -- revise --> D[Progress: due reviews]
+    D -- cards due --> X[re-ask stored cards, no LLM]
+    D -- nothing due --> W2
+    R -- progress --> P[Progress report]
+```
+
+- **Router:** keyword rules first ("explain", "quiz me", "flashcards", "revise", "how am I doing"…). It only asks the LLM when no rule matches, which saves free-tier requests. It also pulls out the quiz topic, size and type: "give me 3 mcqs about acceleration" gives topic=acceleration, n=3, type=mcq.
+- **Weak topics feed the other agents:** the Retriever adds a second search on them when explaining, and the Quiz agent focuses on them when you say "quiz me" without a topic.
+- Agents load only when needed: "how am I doing?" answers in about 0.05 s without loading the embedding model or calling the LLM.
+- A failing step (no pages indexed, LLM down) ends with a clear message instead of a crash.
+- The Tutor's answer streams token by token through LangGraph's custom stream mode.
 
 ### How progress is tracked
 - Every answer is saved in SQLite (`data/progress.db`) as an **Attempt**: user, question, topic, correct or not, and time.
@@ -231,6 +259,7 @@ pixeltutor/
     check_llm.py            test each LLM backend (GLM, Groq) separately
     quiz.py                 generate + take a quiz in the terminal (--weak, --revise)
     progress.py             show mastery per topic, weak topics, reviews due
+    chat.py                 chat in the terminal through the LangGraph workflow
   src/
     ingest/loader.py        PDF/photo -> normalized page images + metadata
     ingest/indexer.py       Qdrant collection, batched upsert, skip duplicates, search
@@ -248,6 +277,9 @@ pixeltutor/
     agents/progress.py      record_attempt(), get_weak_topics(), get_due_reviews(), report()
     db/models.py            SQLite tables: Attempt, ReviewCard
     utils/spaced_repetition.py  SM-2 + recency-weighted mastery
+    graph/state.py          LangGraph state (user_id, user_input, intent, filters, pages, answer, quiz, weak_topics…)
+    graph/router.py         keyword rules + LLM fallback intent router
+    graph/workflow.py       nodes, edges, lazy agent loading
     utils/images.py         resize, base64, hashing
     utils/timing.py         timing logs
     services.py             shared factories for the embedder and index
@@ -263,7 +295,7 @@ pixeltutor/
 - [x] **Phase 2:** VisionLLM interface (Groq + optional Ollama), Retriever and Tutor agents, `query.py --answer`
 - [x] **Phase 3:** Quiz agent (MCQ and flashcards) with Pydantic-validated JSON
 - [x] **Phase 4:** SQLite progress tracking, mastery per topic, SM-2 spaced repetition
-- [ ] **Phase 5:** LangGraph workflow (router → explain / quiz / revise / progress)
+- [x] **Phase 5:** LangGraph workflow (router → explain / quiz / revise / progress)
 - [ ] **Phase 6:** Streamlit app with Upload, Ask, Quiz, Flashcards and Dashboard tabs
 - [ ] **Phase 7:** Colab GPU indexing notebook, `eval_retrieval.py` (Recall@1/@3), final docs
 

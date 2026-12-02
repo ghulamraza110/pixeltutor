@@ -15,40 +15,12 @@ import argparse
 import sys
 
 import _bootstrap  # noqa: F401
+from _cli import run_items
 
 from config import get_settings
-from src.agents.quiz import MCQ, QuizAgent
+from src.agents.quiz import QuizAgent
 from src.services import make_progress
 from src.utils.timing import setup_logging
-
-
-def ask_item(i: int, item, page_label: str, show: bool) -> bool | None:
-    """Ask one MCQ/flashcard. Returns correct?/knew-it?, or None in --show mode."""
-    if isinstance(item, MCQ):
-        print(f"Q{i}. {item.question}   [{item.topic}]")
-        for j, opt in enumerate(item.options):
-            print(f"   {'ABCD'[j]}) {opt}")
-        if show:
-            print(f"   Answer: {'ABCD'[item.correct_index]}. {item.explanation} (see {page_label})\n")
-            return None
-        ans = ""
-        while ans not in ("A", "B", "C", "D"):
-            ans = input("   Your answer (A-D): ").strip().upper()[:1]
-        ok = "ABCD".index(ans) == item.correct_index
-        print(f"   {'Correct!' if ok else 'Wrong. Answer: ' + 'ABCD'[item.correct_index]}  {item.explanation} (see {page_label})\n")
-        return ok
-    print(f"Card {i}. {item.front}   [{item.topic}]")
-    if not show:
-        input("   (press Enter to flip)")
-    print(f"   -> {item.back} (see {page_label})")
-    if show:
-        print()
-        return None
-    ans = ""
-    while ans not in ("y", "n"):
-        ans = input("   Did you know it? (y/n): ").strip().lower()[:1]
-    print()
-    return ans == "y"
 
 
 def main() -> None:
@@ -112,20 +84,7 @@ def main() -> None:
         src = "cache" if quiz.from_cache else getattr(llm, "last_used", llm.name)
         print(f"\n{len(items)} {args.type}(s) (from {src})\n")
 
-    score = 0
-    for i, item in enumerate(items, 1):
-        label = labels.get(item.source_page_id, f"page {item.source_page_id}")
-        ok = ask_item(i, item, label, args.show)
-        if ok is None:
-            continue
-        score += ok
-        card = progress.record_attempt(args.user, item, correct=ok)
-        print(f"   (next review in {card.interval} day(s))\n")
-
-    if not args.show:
-        print(f"Score: {score}/{len(items)}")
-        weak = progress.get_weak_topics(args.user, n=3)
-        print("Weak topics now:", ", ".join(weak) if weak else "none")
+    run_items(items, labels, progress, args.user, args.show)
 
 
 if __name__ == "__main__":
